@@ -2,6 +2,7 @@ import express from 'express'
 import cors from 'cors'
 import jwt from 'jsonwebtoken'
 import bcrypt from 'bcryptjs'
+import { get, put } from '@vercel/blob'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -12,23 +13,49 @@ dotenv.config()
 
 const app = express()
 const port = process.env.PORT || 3002
-const jwtSecret = process.env.JWT_SECRET || 'development-only-secret-change-me'
+const jwtSecret = process.env.JWT_SECRET || (process.env.VERCEL ? '' : 'development-only-secret-change-me')
+if (!jwtSecret) throw new Error('JWT_SECRET must be configured for Vercel deployments')
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const dataFile = path.join(__dirname, 'data.json')
+const dataBlobName = 'finance-data.json'
+const blobVersion = Symbol('blobVersion')
 const blankFinance = () => ({ transactions: [], budgets: [], goals: [], investments: [], recurring: [], reminders: [], monthlyBudget: 30000 })
 
 app.use(cors())
 app.use(express.json({ limit: '1mb' }))
 
 async function readData() {
-  const data = JSON.parse(await fs.readFile(dataFile, 'utf8'))
+  let serialized
+  let blob
+  if (process.env.VERCEL) {
+    blob = await get(dataBlobName, { access: 'private' })
+    if (blob) serialized = await new Response(blob.stream).text()
+  } else {
+    try {
+      serialized = await fs.readFile(dataFile, 'utf8')
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+  }
+  const data = serialized ? JSON.parse(serialized) : {}
   data.users ||= []
   data.accounts ||= {}
   data.resetTokens ||= []
+  if (blob) Object.defineProperty(data, blobVersion, { value: blob.blob.etag })
   return data
 }
 
 async function writeData(data) {
+  if (process.env.VERCEL) {
+    const options = {
+      access: 'private',
+      allowOverwrite: true,
+      contentType: 'application/json',
+    }
+    if (data[blobVersion]) options.ifMatch = data[blobVersion]
+    await put(dataBlobName, JSON.stringify(data, null, 2), options)
+    return
+  }
   await fs.writeFile(dataFile, JSON.stringify(data, null, 2))
 }
 
@@ -92,7 +119,9 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     data.resetTokens = data.resetTokens.filter((entry) => entry.userId !== user.id)
     data.resetTokens.push({ userId: user.id, tokenHash: crypto.createHash('sha256').update(rawToken).digest('hex'), expiresAt: Date.now() + 15 * 60 * 1000 })
     await writeData(data)
-    const resetUrl = `http://localhost:5173/?reset=${rawToken}`
+    const appOrigin = process.env.APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:5173')
+    const resetUrl = new URL('/', appOrigin)
+    resetUrl.searchParams.set('reset', rawToken)
     console.info(`Password reset link for ${user.email} (expires in 15 minutes): ${resetUrl}`)
   }
   res.json({ message: 'If an account exists for that email, password reset instructions have been created.' })
@@ -189,6 +218,19 @@ app.post('/api/transactions', auth, async (req, res) => {
   res.status(201).json({ transaction })
 })
 
-app.listen(port, () => {
-  console.log(`Personal finance API listening on http://localhost:${port}`)
+app.use((error, _req, res, next) => {
+  console.error('API request failed:', error)
+  if (res.headersSent) return next(error)
+  if (error?.name === 'BlobPreconditionFailedError') {
+    return res.status(409).json({ message: 'Finance data changed in another request. Please retry.' })
+  }
+  res.status(500).json({ message: 'An unexpected server error occurred.' })
 })
+
+if (!process.env.VERCEL) {
+  app.listen(port, () => {
+    console.log(`Personal finance API listening on http://localhost:${port}`)
+  })
+}
+
+export { app }

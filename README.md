@@ -1,6 +1,6 @@
 # Montra Personal Finance
 
-A personal-finance workspace built with React, Vite, Node.js, and Express. It tracks data in a local JSON file—there is no database.
+A personal-finance workspace built with React, Vite, Node.js, and Express. It stores records in a JSON file locally or in private Vercel Blob storage when deployed—there is no database.
 
 ## Features
 
@@ -34,11 +34,15 @@ To run either process separately, use `npm run server` and `npm run dev` in sepa
 
 ## Configuration and data
 
-The API reads `PORT` and `JWT_SECRET` from the environment (or a root `.env` file). `PORT` defaults to `3002`. The Vite `/api` proxy target can be overridden with `API_URL` if that port is already in use. Set a unique, long `JWT_SECRET` before using the app beyond local development; the built-in fallback secret is for development only.
+The API reads `PORT` and `JWT_SECRET` from the environment (or a root `.env` file). `PORT` defaults to `3002`. The Vite `/api` proxy target can be overridden with `API_URL` if that port is already in use. Set a unique, long `JWT_SECRET` before using the app beyond local development; Vercel deployments require it to be configured.
 
-User accounts and finance records are stored in `server/data.json`. Passwords are hashed, and each account's transactions, budgets, savings goals, investments, recurring payments, and reminders are stored under that user's account. Back up this file to preserve your data. Keep it and `.env` private; they are excluded from Git.
+Locally, user accounts and finance records are stored in `server/data.json`. On Vercel, the same JSON data is stored in a private Blob object named `finance-data.json`; connect a private Blob store to the Vercel project. Passwords are hashed, and each account's transactions, budgets, savings goals, investments, recurring payments, and reminders are stored under that user's account. The local data file and `.env` are excluded from Git.
 
-Password recovery is intended for local development: the reset URL is written to the API server terminal and expires after 15 minutes. No email provider is configured. Insights are generated locally from entered data, investment values are entered manually (not live market prices), and PDF reports use the browser's print dialog.
+Password recovery creates a reset URL in the API server or Vercel function logs and expires after 15 minutes. No email provider is configured. Insights are generated locally from entered data, investment values are entered manually (not live market prices), and PDF reports use the browser's print dialog.
+
+## Deploy on Vercel
+
+The repository includes a Vercel catch-all API function at `api/[...path].js`. Connect a **private** Vercel Blob store to the project; the server uses it for `finance-data.json`. Configure a strong `JWT_SECRET` for production and preview deployments, then deploy the `main` branch. The existing local `server/data.json` is intentionally excluded from Git and is not copied to the cloud; create a new account in the deployed app.
 
 ## Checks
 
